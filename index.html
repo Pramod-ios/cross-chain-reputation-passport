@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cross-Chain Reputation Passport — Verified Prototype</title>
+  <link rel="icon" type="image/png" href="https://placehold.co/48x48/000000/FFFFFF?text=Logo">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- ethers (for wallet connect & signature verify) -->
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.9.0/dist/ethers.umd.min.js"></script>
+  <script>
+    /* Tailwind config */
+    tailwind.config = {
+      theme: {
+        extend: {
+          boxShadow: {
+            smooth: '0 10px 20px rgba(0,0,0,0.08), 0 6px 6px rgba(0,0,0,0.05)'
+          },
+          keyframes: {
+            pop: { '0%': { transform: 'scale(.96)', opacity: .7 }, '100%': { transform: 'scale(1)', opacity: 1 } },
+            pulseSoft: { '0%,100%': { opacity: .6 }, '50%': { opacity: 1 } }
+          },
+          animation: {
+            pop: 'pop .2s ease-out',
+            pulseSoft: 'pulseSoft 1.8s ease-in-out infinite'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Simple radial progress using conic-gradient */
+    .radial { --val: 72; /* default */ }
+    .radial::before {
+      content: "";
+      position: absolute; inset: 0; border-radius: 9999px;
+      background: conic-gradient(#10b981 calc(var(--val)*1%), #e5e7eb 0);
+      -webkit-mask: radial-gradient(circle 60% at 50% 50%, transparent 55%, black 56%);
+              mask: radial-gradient(circle 60% at 50% 50%, transparent 55%, black 56%);
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-800 transition-colors">
+<!-- App Shell -->
+<div class="max-w-7xl mx-auto p-4 md:p-8">
+  <!-- Header -->
+  <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+    <div class="flex items-center gap-3">
+      <!-- Anoma Logo -->
+      <img src="assets/logo.png" alt="Anoma Logo" class="w-12 h-12 object-contain"/>
+      <div>
+        <h1 class="text-2xl font-semibold tracking-tight">Cross-Chain Reputation Passport</h1>
+        <p class="text-sm text-slate-500">Intent-centric profile that aggregates trust signals across chains.</p>
+      </div>
+    </div>
+    <div class="flex gap-2 items-center">
+      <div id="walletStatus" class="text-sm text-slate-600">Not connected</div>
+      <button id="btnConnect" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-sm shadow-smooth hover:opacity-90">Connect Wallet</button>
+      <button id="btnDemo" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-sm shadow-smooth hover:opacity-90">Load Demo Data</button>
+      <button id="btnReset" class="px-3 py-2 rounded-xl bg-white border text-sm shadow-smooth hover:bg-slate-50">Reset</button>
+    </div>
+  </header>
+
+
+  <!-- Profile Card -->
+  <section class="grid md:grid-cols-3 gap-6 mb-8">
+    <div class="md:col-span-2 bg-white rounded-2xl shadow-smooth p-6">
+      <div class="flex items-start gap-4">
+        <img id="avatar" src="https://api.dicebear.com/7.x/shapes/svg?seed=mage" class="w-20 h-20 rounded-2xl ring-4 ring-white shadow" alt="avatar"/>
+        <div class="flex-1">
+          <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+            <div>
+              <h2 id="displayName" class="text-xl font-bold">mage.eth</h2>
+              <p id="bio" class="text-sm text-slate-500">I build things across chains. Show me receipts.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2" id="chainChips">
+              <!-- Chain chips injected here -->
+            </div>
+          </div>
+          <div class="mt-3 grid sm:grid-cols-3 gap-3 text-sm">
+            <div class="p-3 rounded-xl bg-slate-50 border"><div class="text-slate-500">Primary Wallet</div><div id="primaryWallet" class="font-medium truncate">0x1234...ABCD</div></div>
+            <div class="p-3 rounded-xl bg-slate-50 border"><div class="text-slate-500">Linked Handles</div><div id="linkedHandles" class="font-medium">@octocat, @mage</div></div>
+            <div class="p-3 rounded-xl bg-slate-50 border"><div class="text-slate-500">Joined</div><div id="joined" class="font-medium">2025-01-12</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="mt-5 flex flex-wrap gap-2">
+        <button id="btnAddProof" class="px-3 py-2 rounded-xl border bg-white text-sm hover:bg-slate-50">Add Proof</button>
+        <button id="btnImport" class="px-3 py-2 rounded-xl border bg-white text-sm hover:bg-slate-50">Import JSON</button>
+        <button id="btnExport" class="px-3 py-2 rounded-xl border bg-white text-sm hover:bg-slate-50">Export Passport</button>
+      </div>
+    </div>
+
+    <!-- Reputation Score -->
+    <div class="bg-white rounded-2xl shadow-smooth p-6 flex flex-col items-center justify-center">
+      <div class="relative w-40 h-40 radial" id="scoreGauge">
+        <div class="absolute inset-0 flex items-center justify-center">
+          <div class="text-center">
+            <div class="text-4xl font-bold" id="scoreValue">72</div>
+            <div class="text-xs text-slate-500">Reputation</div>
+          </div>
+        </div>
+      </div>
+      <div class="mt-4 w-full">
+        <h3 class="text-sm font-semibold mb-2">Badges</h3>
+        <div id="badges" class="flex flex-wrap gap-2"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Filters & Intent Input -->
+  <section class="bg-white rounded-2xl shadow-smooth p-4 md:p-6 mb-8">
+    <div class="flex flex-col md:flex-row md:items-end gap-3">
+      <div class="flex-1">
+        <label class="text-sm text-slate-500">What do you intend to prove?</label>
+        <input id="intentInput" class="mt-1 w-full rounded-xl border px-3 py-2" placeholder="e.g., I voted on proposal 42 in MetaDAO on Ethereum"/>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <button class="px-3 py-2 rounded-xl bg-slate-900 text-white text-sm" id="btnResolveIntent">Resolve Intent</button>
+        <select id="chainFilter" class="px-3 py-2 rounded-xl border text-sm">
+          <option value="all">All chains</option>
+        </select>
+        <select id="typeFilter" class="px-3 py-2 rounded-xl border text-sm">
+          <option value="all">All types</option>
+          <option value="dao_vote">DAO votes</option>
+          <option value="github">GitHub</option>
+          <option value="validator">Validator</option>
+          <option value="deploy">Contract deploys</option>
+          <option value="social">Social</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- Activity & Proofs -->
+  <section class="grid lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-2 bg-white rounded-2xl shadow-smooth p-4 md:p-6">
+      <h3 class="font-semibold mb-4">Unified Activity</h3>
+      <ul id="activityList" class="space-y-3">
+        <!-- Activity items injected here -->
+      </ul>
+    </div>
+    <div class="bg-white rounded-2xl shadow-smooth p-4 md:p-6">
+      <h3 class="font-semibold mb-4">Proofs</h3>
+      <div class="space-y-3" id="proofList"></div>
+    </div>
+  </section>
+
+  <footer class="text-center text-xs text-slate-400 mt-10">Prototype — signatures are created locally; this demo uses wallet signatures for lightweight verification.</footer>
+</div>
+
+<!-- Add Proof Modal -->
+<dialog id="proofModal" class="rounded-2xl p-0 w-full max-w-xl shadow-smooth">
+  <form method="dialog" class="bg-white rounded-2xl">
+    <div class="p-4 md:p-6 border-b flex items-center justify-between">
+      <h4 class="font-semibold">Add Proof</h4>
+      <button class="text-slate-500">✕</button>
+    </div>
+    <div class="p-4 md:p-6 space-y-3">
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm text-slate-500">Type</label>
+          <select id="newType" class="w-full rounded-xl border px-3 py-2">
+            <option value="dao_vote">DAO vote</option>
+            <option value="github">GitHub</option>
+            <option value="validator">Validator</option>
+            <option value="deploy">Contract deploy</option>
+            <option value="social">Social (POAP/attest)</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-sm text-slate-500">Chain / Platform</label>
+          <input id="newChain" class="w-full rounded-xl border px-3 py-2" placeholder="Ethereum / Polygon / Solana / GitHub"/>
+        </div>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm text-slate-500">Title</label>
+          <input id="newTitle" class="w-full rounded-xl border px-3 py-2" placeholder="e.g., MetaDAO Proposal 42"/>
+        </div>
+        <div>
+          <label class="text-sm text-slate-500">Reference (tx hash / url)</label>
+          <input id="newRef" class="w-full rounded-xl border px-3 py-2" placeholder="0x... or https://"/>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm text-slate-500">Notes</label>
+        <textarea id="newNotes" class="w-full rounded-xl border px-3 py-2" rows="2" placeholder="Optional details"></textarea>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-sm text-slate-500">Weight (0-10)</label>
+          <input id="newWeight" type="number" min="0" max="10" class="w-full rounded-xl border px-3 py-2" value="3"/>
+        </div>
+        <div class="flex items-end"><label class="inline-flex items-center gap-2"><input id="newVerified" type="checkbox" class="rounded"/> Verified (manual)</label></div>
+      </div>
+    </div>
+    <div class="p-4 md:p-6 border-t flex items-center justify-end gap-2">
+      <button class="px-3 py-2 rounded-xl border">Cancel</button>
+      <button id="btnSaveProof" class="px-3 py-2 rounded-xl bg-slate-900 text-white" value="default">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Import JSON Modal -->
+<dialog id="importModal" class="rounded-2xl p-0 w-full max-w-xl shadow-smooth">
+  <form method="dialog" class="bg-white rounded-2xl">
+    <div class="p-4 md:p-6 border-b flex items-center justify-between">
+      <h4 class="font-semibold">Import Passport JSON</h4>
+      <button class="text-slate-500">✕</button>
+    </div>
+    <div class="p-4 md:p-6 space-y-3">
+        <textarea id="importText" class="w-full rounded-xl border px-3 py-2" rows="8" placeholder='{"profile": {...}, "proofs": [...]}'>
+        </textarea>
+    </div>
+    <div class="p-4 md:p-6 border-t flex items-center justify-end gap-2">
+      <button class="px-3 py-2 rounded-xl border">Cancel</button>
+      <button id="btnDoImport" class="px-3 py-2 rounded-xl bg-slate-900 text-white" value="default">Import</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Custom Alert/Confirm Modal -->
+<dialog id="messageModal" class="rounded-2xl p-0 w-full max-w-xs shadow-smooth">
+  <div class="bg-white rounded-2xl p-6 text-center space-y-4">
+    <h4 id="messageTitle" class="font-semibold text-lg"></h4>
+    <p id="messageText" class="text-sm text-slate-600"></p>
+    <div id="messageButtons" class="flex justify-center gap-3 mt-4">
+      <button id="btnCancel" class="px-4 py-2 rounded-xl border hover:bg-slate-50">Cancel</button>
+      <button id="btnOk" class="px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800">OK</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+    /*************************
+     * Simple demo datastore *
+     *************************/
+    const CHAINS = ['Ethereum','Polygon','Arbitrum','Optimism','Base','Solana','Cosmos','Near'];
+    const STORAGE_KEY = 'ccr_passport_v1_verified';
+
+    const state = {
+      profile: {
+        displayName: 'mage.eth',
+        bio: 'I build things across chains. Show me receipts.',
+        primaryWallet: '0x1234...ABCD',
+        linkedHandles: ['@octocat','@mage'],
+        avatar: 'https://api.dicebear.com/7.x/shapes/svg?seed=mage',
+        joined: '2025-01-12',
+        chains: ['Ethereum','Polygon','Solana']
+      },
+      proofs: [
+        { id: id(), type: 'dao_vote', title: 'MetaDAO – Prop 42', chain: 'Ethereum', ref: '0xabc...123', notes: 'Voted YES', weight: 4, verified: true, verifier: null, sig: null, ts: ts('2025-06-12') },
+        { id: id(), type: 'github', title: '42 commits to repo anoma/awesome-intents', chain: 'GitHub', ref: 'https://github.com/anoma/awesome-intents', notes: 'Merged 3 PRs', weight: 5, verified: true, verifier: null, sig: null, ts: ts('2025-04-03') },
+        { id: id(), type: 'validator', title: 'Validator uptime 99.1%', chain: 'Cosmos', ref: 'valoper1...', notes: '90d uptime', weight: 6, verified: true, verifier: null, sig: null, ts: ts('2025-05-20') },
+        { id: id(), type: 'deploy', title: 'Deployed cross-chain escrow', chain: 'Polygon', ref: '0xdef...456', notes: 'Verified source', weight: 5, verified: false, verifier: null, sig: null, ts: ts('2025-03-10') },
+        { id: id(), type: 'social', title: 'POAP: ETHGlobal Lisbon', chain: 'Ethereum', ref: 'poap.xyz/123', notes: 'Attendee', weight: 2, verified: true, verifier: null, sig: null, ts: ts('2024-11-19') }
+      ]
+    };
+
+    function id(){ return Math.random().toString(36).slice(2,9) }
+    function ts(d){ return new Date(d).getTime() }
+
+    // Load / Save
+    function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+    function load(){ const s = localStorage.getItem(STORAGE_KEY); if(s){ const obj = JSON.parse(s); Object.assign(state, obj); } }
+
+    /********************
+     * Rendering helpers *
+     ********************/
+    const el = id => document.getElementById(id);
+
+    function renderChains(){
+      const wrap = el('chainChips');
+      wrap.innerHTML = '';
+      state.profile.chains.forEach(c => {
+        const chip = document.createElement('span');
+        chip.className = 'px-2 py-1 rounded-lg bg-slate-100 border text-xs';
+        chip.textContent = c;
+        wrap.appendChild(chip);
+      });
+      // Populate chain filter
+      const cf = el('chainFilter');
+      cf.innerHTML = '<option value="all">All chains</option>' +
+        [...new Set(state.proofs.map(p => p.chain))].map(c => `<option value="${c}">${c}</option>`).join('');
+    }
+
+    function renderProfile(){
+      el('displayName').textContent = state.profile.displayName;
+      el('bio').textContent = state.profile.bio;
+      el('primaryWallet').textContent = state.profile.primaryWallet;
+      el('linkedHandles').textContent = state.profile.linkedHandles.join(', ');
+      el('joined').textContent = state.profile.joined;
+      el('avatar').src = state.profile.avatar;
+      renderChains();
+    }
+
+    function computeScore(){
+      // Very simple: sum(weight * (verified?1.2:1)) capped to 100
+      const base = state.proofs.reduce((acc,p)=> acc + (p.weight||0) * (p.verified?1.2:1), 0);
+      return Math.min(100, Math.round(base));
+    }
+
+    function renderScore(){
+      const score = computeScore();
+      el('scoreValue').textContent = score;
+      const g = el('scoreGauge');
+      g.style.setProperty('--val', score);
+    }
+
+    function deriveBadges(){
+      const commits = state.proofs.filter(p=>p.type==='github')
+        .map(p=> parseInt((p.title.match(/(\d+)/)||[0,0])[1]) || p.weight*5)
+        .reduce((a,b)=>a+b,0);
+      const votes = state.proofs.filter(p=>p.type==='dao_vote').length;
+      const deploys = state.proofs.filter(p=>p.type==='deploy' && p.verified).length;
+      const uptime = Math.max(0, ...state.proofs.filter(p=>p.type==='validator')
+        .map(p=> parseFloat((p.title.match(/(\d+\.?\d*)%/)||[0,0])[1])||0));
+
+      const out = [];
+      if (commits >= 50 || deploys >= 1) out.push({name:'Builder', desc:'Meaningful code shipped or merged'});
+      if (votes >= 3 || uptime >= 95) out.push({name:'Validator', desc:'Governance/validation track record'});
+      if (commits >= 10 || votes >= 1) out.push({name:'Contributor', desc:'Active in repos or DAOs'});
+      return out;
+    }
+
+    function renderBadges(){
+      const wrap = el('badges');
+      wrap.innerHTML = '';
+      const badges = deriveBadges();
+      if (!badges.length){ wrap.innerHTML = '<div class="text-xs text-slate-500">No badges yet — add proofs.</div>'; return; }
+      badges.forEach(b => {
+        const pill = document.createElement('div');
+        pill.className = 'px-2.5 py-1.5 rounded-xl text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 animate-pop';
+        pill.textContent = b.name;
+        pill.title = b.desc;
+        wrap.appendChild(pill);
+      });
+    }
+
+    function iconForType(t){
+      const map = { dao_vote:'🗳️', github:'🐙', validator:'✅', deploy:'🧩', social:'🎟️' };
+      return map[t] || '📌';
+    }
+
+    function renderActivity(){
+      const list = el('activityList');
+      const chain = el('chainFilter').value;
+      const type = el('typeFilter').value;
+      const items = state.proofs
+        .filter(p => chain==='all' || p.chain===chain)
+        .filter(p => type==='all' || (type==='github'? p.type==='github' :
+                                      type==='validator'? p.type==='validator' :
+                                      type==='deploy'? p.type==='deploy' :
+                                      type==='social'? p.type==='social' :
+                                      type==='dao_vote'? p.type==='dao_vote' : true))
+        .sort((a,b)=> b.ts-a.ts);
+
+      list.innerHTML = '';
+      if (!items.length){ list.innerHTML = '<li class="text-sm text-slate-500">No activity yet.</li>'; return; }
+
+      items.forEach(p => {
+        const li = document.createElement('li');
+        li.className = 'p-3 rounded-xl border hover:bg-slate-50 transition';
+        li.innerHTML = `
+          <div class="flex items-start gap-3">
+            <div class="text-xl">${iconForType(p.type)}</div>
+            <div class="flex-1">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-medium">${p.title}</div>
+                  <div class="text-xs text-slate-500">${p.chain} • ${new Date(p.ts).toLocaleDateString()}</div>
+                </div>
+                <div class="text-xs ${p.verified? 'text-emerald-600':'text-amber-600'}">${p.verified? 'Verified':'Unverified'}</div>
+              </div>
+              ${p.notes? `<div class="text-sm mt-1">${p.notes}</div>`:''}
+            </div>
+          </div>`;
+        list.appendChild(li);
+      });
+    }
+
+    function renderProofs(){
+      const wrap = el('proofList');
+      wrap.innerHTML = '';
+      state.proofs.sort((a,b)=> b.ts-a.ts).forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'p-3 rounded-xl border bg-slate-50';
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-sm font-semibold flex items-center gap-2">${iconForType(p.type)} ${p.title}
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-white border">${p.chain}</span>
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">Ref: ${p.ref || '-'}</div>
+              ${p.notes? `<div class="text-xs mt-1">${p.notes}</div>`:''}
+            </div>
+            <div class="text-right">
+              <div class="text-xs">Weight: <span class="font-semibold">${p.weight||0}</span></div>
+              <div class="mt-2">
+                ${p.verified? `<div class="flex items-center gap-2 justify-end text-emerald-600">✔ Verified${p.verifier? ` by ${short(p.verifier)}`: ''}</div>` : `<button class="verifyBtn inline-flex items-center gap-2 px-3 py-1 rounded-xl border text-xs" data-id="${p.id}">Verify (sign)</button>`}
+              </div>
+              <button class="mt-2 text-xs text-red-500" data-id="${p.id}" onclick="removeProof(this.dataset.id)">Remove</button>
+            </div>
+          </div>`;
+        wrap.appendChild(card);
+      });
+
+      // Attach listeners for verify buttons
+      wrap.querySelectorAll('.verifyBtn').forEach(btn => {
+        btn.addEventListener('click', async e => {
+          const pid = btn.dataset.id;
+          await verifyProofWithSignature(pid);
+        });
+      })
+    }
+
+    function short(a){ return a? (a.slice(0,6)+'...'+a.slice(-4)) : '' }
+
+    function refresh(){
+      renderProfile();
+      renderScore();
+      renderBadges();
+      renderActivity();
+      renderProofs();
+      updateWalletUI();
+    }
+
+    /****************
+     * Intent parser *
+     ****************/
+    function resolveIntent(text){
+      // naive rules just for demo UX
+      const t = text.toLowerCase();
+      if (t.includes('vote') || t.includes('proposal')){
+        return { type:'dao_vote', chain: (CHAINS.find(c=> t.includes(c.toLowerCase()))||'Ethereum'), title: guessTitle(text,'DAO vote'), weight:4 };
+      }
+      if (t.includes('commit') || t.includes('github')){
+        return { type:'github', chain:'GitHub', title: guessTitle(text,'GitHub contribution'), weight:5 };
+      }
+      if (t.includes('validator') || t.includes('uptime')){
+        return { type:'validator', chain:(CHAINS.find(c=> t.includes(c.toLowerCase()))||'Cosmos'), title: guessTitle(text,'Validator uptime 99%'), weight:6 };
+      }
+      if (t.includes('deploy') || t.includes('contract')){
+        return { type:'deploy', chain:(CHAINS.find(c=> t.includes(c.toLowerCase()))||'Polygon'), title: guessTitle(text,'Deployed contract'), weight:5 };
+      }
+      if (t.includes('poap') || t.includes('attend') || t.includes('ticket')){
+        return { type:'social', chain:(CHAINS.find(c=> t.includes(c.toLowerCase()))||'Ethereum'), title: guessTitle(text,'Event POAP'), weight:2 };
+      }
+      return null;
+    }
+
+    function guessTitle(text, fallback){
+      // Try to pull capitalized tokens/proposal numbers
+      const prop = text.match(/prop(?:osal)?\s*(\d+)/i);
+      if (prop) return `${fallback} – Prop ${prop[1]}`;
+      const words = (text.match(/[A-Z][a-zA-Z0-9]+/g)||[]).slice(0,3).join(' ');
+      return words || fallback;
+    }
+
+    /*******************
+     * Wallet & verify  *
+     *******************/
+    let provider = null; // ethers provider
+    let signer = null;
+    let connectedAddress = null;
+
+    async function connectWallet(){
+      if (!window.ethereum) { showMessage('Error', 'No injected wallet found (MetaMask / Coinbase Wallet).'); return; }
+      try{
+        provider = new ethers.BrowserProvider(window.ethereum);
+        const accounts = await provider.send('eth_requestAccounts', []);
+        connectedAddress = await provider.getSigner().getAddress();
+        signer = provider.getSigner();
+        el('walletStatus').textContent = `Connected: ${short(connectedAddress)}`;
+        // Optionally set as profile primary wallet (ask user next step) — for demo we'll populate
+        state.profile.primaryWallet = connectedAddress;
+        save(); refresh();
+      }catch(e){ console.error(e); showMessage('Error', 'Failed to connect wallet: '+e.message); }
+    }
+
+    function updateWalletUI(){
+      if (connectedAddress){ el('walletStatus').textContent = `Connected: ${short(connectedAddress)}`; }
+      else { el('walletStatus').textContent = 'Not connected'; }
+    }
+
+    async function verifyProofWithSignature(pid){
+      if (!provider) { showMessage('Error', 'Connect your wallet first to sign a proof.'); return; }
+      const proof = state.proofs.find(p=> p.id===pid);
+      if(!proof) { showMessage('Error', 'Proof not found'); return; }
+
+      // Create a canonical message to sign (simple demo — in production use EIP-712)
+      const message = `Verify proof ${proof.id} | title: ${proof.title} | ref: ${proof.ref || '-'} | ts: ${proof.ts}`;
+      try{
+        const sig = await signer.signMessage(message);
+        // recover address
+        const recovered = ethers.verifyMessage(message, sig);
+        // If recovered matches connected address, accept
+        if (recovered && connectedAddress && recovered.toLowerCase() === connectedAddress.toLowerCase()){
+          proof.verified = true;
+          proof.verifier = recovered;
+          proof.sig = sig;
+          save(); refresh();
+          showMessage('Success', 'Proof verified — signature matches connected wallet.');
+        } else {
+          // allow a case where recovered equals stored profile.primaryWallet
+          if (recovered && state.profile.primaryWallet && recovered.toLowerCase() === state.profile.primaryWallet.toLowerCase()){
+            proof.verified = true; proof.verifier = recovered; proof.sig = sig; save(); refresh(); showMessage('Success', 'Proof verified against primary wallet.');
+          } else {
+            showMessage('Verification Failed', 'Signature did not match connected wallet or profile wallet. Verification failed.');
+          }
+        }
+      }catch(e){ console.error(e); showMessage('Error', 'Signing cancelled or failed: '+ (e.message||e)); }
+    }
+
+    /*******************
+     * Event handlers  *
+     *******************/
+    document.addEventListener('DOMContentLoaded', () => {
+      load();
+      refresh();
+
+      el('btnDemo').addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_KEY);
+        location.reload();
+      });
+
+      el('btnReset').addEventListener('click', async () => {
+        const confirmed = await showMessage('Confirm', 'Are you sure you want to clear all local data?', true);
+        if (confirmed) {
+          localStorage.removeItem(STORAGE_KEY);
+          location.reload();
+        }
+      });
+
+      el('btnAddProof').addEventListener('click', () => el('proofModal').showModal());
+      el('btnSaveProof').addEventListener('click', () => {
+        const p = {
+          id: id(),
+          type: el('newType').value,
+          chain: el('newChain').value || 'Ethereum',
+          title: el('newTitle').value || 'Custom proof',
+          ref: el('newRef').value,
+          notes: el('newNotes').value,
+          weight: parseInt(el('newWeight').value)||0,
+          verified: el('newVerified').checked,
+          verifier: null,
+          sig: null,
+          ts: Date.now()
+        };
+        state.proofs.push(p); save(); refresh();
+      });
+
+      el('btnImport').addEventListener('click', () => el('importModal').showModal());
+      el('btnDoImport').addEventListener('click', () => {
+        try{ const json = JSON.parse(el('importText').value); if(json.profile) state.profile = json.profile; if(Array.isArray(json.proofs)) state.proofs = json.proofs; save(); refresh(); }
+        catch(e){ showMessage('Error', 'Invalid JSON'); }
+      });
+
+      el('btnExport').addEventListener('click', () => {
+        const data = JSON.stringify(state, null, 2);
+        const blob = new Blob([data], {type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'reputation-passport.json'; a.click(); URL.revokeObjectURL(url);
+      });
+
+      el('chainFilter').addEventListener('change', renderActivity);
+      el('typeFilter').addEventListener('change', renderActivity);
+
+      el('btnResolveIntent').addEventListener('click', () => {
+        const text = el('intentInput').value.trim();
+        if (!text) { showMessage('Error', 'Enter an intent first'); return; }
+        const intent = resolveIntent(text);
+        if (!intent) { showMessage('Error', 'Could not resolve this intent (prototype). Try mentioning vote / commit / deploy / validator / POAP.'); return; }
+        const p = { id: id(), type:intent.type, chain:intent.chain, title:intent.title, ref:'', notes:text, weight:intent.weight, verified:false, verifier:null, sig:null, ts: Date.now() };
+        state.proofs.push(p); save(); refresh();
+        el('intentInput').value='';
+      });
+
+      el('btnConnect').addEventListener('click', async () => {
+        await connectWallet();
+      });
+
+      // keyboard shortcut: V to verify first unverified proof (demo convenience)
+      window.addEventListener('keydown', async (e) => { if (e.key.toLowerCase() === 'v') { const p = state.proofs.find(x=>!x.verified); if(p){ await verifyProofWithSignature(p.id); } }});
+    });
+
+    function removeProof(pid){
+      const idx = state.proofs.findIndex(p=> p.id===pid);
+      if (idx>-1){ state.proofs.splice(idx,1); save(); refresh(); }
+    }
+
+    // Expose for inline handlers
+    window.removeProof = removeProof;
+
+    // Custom Alert/Confirm Logic
+    const messageModal = el('messageModal');
+    const messageTitle = el('messageTitle');
+    const messageText = el('messageText');
+    const btnOk = el('btnOk');
+    const btnCancel = el('btnCancel');
+
+    function showMessage(title, text, isConfirm = false) {
+      return new Promise(resolve => {
+        messageTitle.textContent = title;
+        messageText.textContent = text;
+
+        if (isConfirm) {
+          btnCancel.style.display = 'inline-block';
+          btnOk.textContent = 'OK';
+        } else {
+          btnCancel.style.display = 'none';
+          btnOk.textContent = 'Close';
+        }
+
+        const handleOk = () => {
+          messageModal.close();
+          btnOk.removeEventListener('click', handleOk);
+          btnCancel.removeEventListener('click', handleCancel);
+          resolve(true);
+        };
+
+        const handleCancel = () => {
+          messageModal.close();
+          btnOk.removeEventListener('click', handleOk);
+          btnCancel.removeEventListener('click', handleCancel);
+          resolve(false);
+        };
+
+        btnOk.addEventListener('click', handleOk);
+        btnCancel.addEventListener('click', handleCancel);
+        messageModal.showModal();
+      });
+    }
+  </script>
+</body>
+</html>
